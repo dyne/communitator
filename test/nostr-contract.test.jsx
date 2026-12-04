@@ -4,6 +4,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import useNostr, { createRelayQueue, publishRelayEvent, publishRelaySet, verifySignedEvent } from '../src/hooks/useNostr.js';
+import { createExtensionSigner } from '../src/utils/extensionSigner.js';
 
 const template = { name: 'Review fixture', description: '', relays: [{ url: 'wss://relay.example', read: true, write: true }], blossomServers: [], dmRelays: [] };
 const allKindsTemplate = { ...template, blossomServers: [{ url: 'https://media.example' }], dmRelays: [{ url: 'wss://dm.example' }] };
@@ -21,7 +22,7 @@ describe('signer and relay contracts', () => {
     vi.stubGlobal('nostr', signer);
     const { result } = renderHook(() => useNostr());
     expect(signer.getPublicKey).not.toHaveBeenCalled();
-    await act(() => result.current.connect());
+    await act(() => result.current.connect(createExtensionSigner()));
     expect(signer.getPublicKey).toHaveBeenCalledTimes(1);
   });
 
@@ -31,7 +32,7 @@ describe('signer and relay contracts', () => {
     const wrapper = ({ children }) => <StrictMode>{children}</StrictMode>;
     const { result } = renderHook(() => useNostr(), { wrapper });
 
-    await act(() => result.current.connect());
+    await act(() => result.current.connect(createExtensionSigner()));
 
     expect(result.current.pubkey).toBe('a'.repeat(64));
     expect(result.current.isConnected).toBe(true);
@@ -223,7 +224,7 @@ describe('signer and relay contracts', () => {
     const secret = generateSecretKey(); const pubkey = getPublicKey(secret);
     const signer = { getPublicKey: vi.fn().mockResolvedValue(pubkey), signEvent: vi.fn((event) => finalizeEvent(event, secret)) };
     vi.stubGlobal('nostr', signer); vi.stubGlobal('WebSocket', SilentSocket);
-    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect());
+    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect(createExtensionSigner()));
     const applying = result.current.applyTemplate(template); await Promise.resolve(); await Promise.resolve(); result.current.disconnect();
     await expect(applying).resolves.toMatchObject({ status: 'cancelled' });
   });
@@ -238,7 +239,7 @@ describe('signer and relay contracts', () => {
     const Socket = vi.fn();
     vi.stubGlobal('nostr', signer); vi.stubGlobal('WebSocket', Socket);
     const { result, unmount } = renderHook(() => useNostr());
-    await act(() => result.current.connect());
+    await act(() => result.current.connect(createExtensionSigner()));
     const applying = result.current.applyTemplate(template);
     await vi.waitFor(() => expect(signer.signEvent).toHaveBeenCalledTimes(1));
 
@@ -257,7 +258,7 @@ describe('signer and relay contracts', () => {
     const secret = generateSecretKey(); const pubkey = getPublicKey(secret); let releaseSigning;
     const signer = { getPublicKey: vi.fn().mockResolvedValue(pubkey), signEvent: vi.fn((event) => new Promise((resolve) => { releaseSigning = () => resolve(finalizeEvent(event, secret)); })) };
     const Socket = vi.fn(); vi.stubGlobal('nostr', signer); vi.stubGlobal('WebSocket', Socket);
-    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect());
+    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect(createExtensionSigner()));
     const applying = result.current.applyTemplate(allKindsTemplate); await vi.waitFor(() => expect(signer.signEvent).toHaveBeenCalledTimes(1));
     act(() => result.current.disconnect());
 
@@ -273,6 +274,143 @@ describe('signer and relay contracts', () => {
     releaseSigning();
   });
 
+  it('discards a late extension signature after the injected provider is replaced', async () => {
+    const secret = generateSecretKey();
+    const pubkey = getPublicKey(secret);
+    let releaseSigning;
+    const first = {
+      getPublicKey: vi.fn().mockResolvedValue(pubkey),
+      signEvent: vi.fn((event) => new Promise((resolve) => {
+        releaseSigning = () => resolve(finalizeEvent(event, secret));
+      })),
+    };
+    const replacement = {
+      getPublicKey: vi.fn().mockResolvedValue(pubkey),
+      signEvent: vi.fn((event) => Promise.resolve(finalizeEvent(event, secret))),
+    };
+    const Socket = vi.fn();
+    vi.stubGlobal('nostr', first);
+    vi.stubGlobal('WebSocket', Socket);
+    const { result } = renderHook(() => useNostr());
+    await act(() => result.current.connect(createExtensionSigner()));
+
+    const applying = result.current.applyTemplate(template);
+    try {
+      expect(first.signEvent).toHaveBeenCalledTimes(1);
+      vi.stubGlobal('nostr', replacement);
+    } finally {
+      await act(async () => { releaseSigning?.(); await applying; });
+    }
+
+    await expect(applying).resolves.toMatchObject({ status: 'cancelled' });
+    expect(result.current.pubkey).toBeNull();
+    expect(replacement.getPublicKey).not.toHaveBeenCalled();
+    expect(replacement.signEvent).not.toHaveBeenCalled();
+    expect(Socket).not.toHaveBeenCalled();
+  });
+
+  it('keeps a new session active when an old connection and signature finish late', async () => {
+    const secret = generateSecretKey();
+    const pubkey = getPublicKey(secret);
+    const newPubkey = getPublicKey(generateSecretKey());
+    let releaseConnection;
+    let releaseSigning;
+    const first = {
+      getPublicKey: vi.fn().mockResolvedValue(pubkey),
+      signEvent: vi.fn((event) => new Promise((resolve) => {
+        releaseSigning = () => resolve(finalizeEvent(event, secret));
+      })),
+      close: vi.fn(),
+    };
+    const pending = {
+      getPublicKey: vi.fn(() => new Promise((resolve) => {
+        releaseConnection = () => resolve(pubkey);
+      })),
+      signEvent: vi.fn(),
+      close: vi.fn(),
+    };
+    const replacement = { getPublicKey: vi.fn().mockResolvedValue(newPubkey), signEvent: vi.fn() };
+    const Socket = vi.fn();
+    vi.stubGlobal('WebSocket', Socket);
+    const { result } = renderHook(() => useNostr());
+    await act(() => result.current.connect(first));
+    const applying = result.current.applyTemplate(template);
+    let supersededConnection;
+    try {
+      expect(first.signEvent).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        supersededConnection = result.current.connect(pending).catch((error) => error.message);
+        expect(pending.getPublicKey).toHaveBeenCalledTimes(1);
+        await result.current.connect(replacement);
+      });
+    } finally {
+      await act(async () => {
+        releaseConnection?.();
+        releaseSigning?.();
+        await Promise.all([supersededConnection, applying]);
+      });
+    }
+
+    await expect(supersededConnection).resolves.toBe('Unable to connect the signer.');
+    await expect(applying).resolves.toMatchObject({ status: 'cancelled' });
+    expect(result.current.pubkey).toBe(newPubkey);
+    expect(result.current.error).toBeNull();
+    expect(first.close).toHaveBeenCalledTimes(1);
+    expect(pending.close).toHaveBeenCalledTimes(1);
+    expect(Socket).not.toHaveBeenCalled();
+  });
+
+  it('discards a valid signature if the account changed while signing', async () => {
+    const secret = generateSecretKey();
+    const signer = {
+      getPublicKey: vi.fn().mockResolvedValueOnce(getPublicKey(secret)).mockResolvedValue(getPublicKey(generateSecretKey())),
+      signEvent: vi.fn((event) => Promise.resolve(finalizeEvent(event, secret))),
+    };
+    const Socket = vi.fn();
+    vi.stubGlobal('nostr', signer);
+    vi.stubGlobal('WebSocket', Socket);
+    const { result } = renderHook(() => useNostr());
+    await act(() => result.current.connect(createExtensionSigner()));
+
+    await act(async () => {
+      await expect(result.current.applyTemplate(template)).resolves.toMatchObject({ status: 'cancelled' });
+    });
+
+    expect(result.current.pubkey).toBeNull();
+    expect(Socket).not.toHaveBeenCalled();
+  });
+
+  it('revokes retry publication if the extension account changes', async () => {
+    class RejectingSocket extends RelayWebSocket {
+      static sent = 0;
+      send(payload) {
+        RejectingSocket.sent += 1;
+        const [, event] = JSON.parse(payload);
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(['OK', event.id, false, 'fixture denial']) }));
+      }
+    }
+    const secret = generateSecretKey();
+    const signer = {
+      getPublicKey: vi.fn().mockResolvedValue(getPublicKey(secret)),
+      signEvent: vi.fn((event) => Promise.resolve(finalizeEvent(event, secret))),
+    };
+    vi.stubGlobal('nostr', signer);
+    vi.stubGlobal('WebSocket', RejectingSocket);
+    const { result } = renderHook(() => useNostr());
+    await act(() => result.current.connect(createExtensionSigner()));
+    const outcome = await result.current.applyTemplate(template);
+    const sent = RejectingSocket.sent;
+
+    signer.getPublicKey.mockResolvedValue(getPublicKey(generateSecretKey()));
+    await act(async () => {
+      await expect(outcome.retry()).resolves.toMatchObject({ status: 'cancelled' });
+    });
+
+    expect(result.current.pubkey).toBeNull();
+    expect(RejectingSocket.sent).toBe(sent);
+    expect(signer.signEvent).toHaveBeenCalledTimes(1);
+  });
+
   it.each([0, 1, 2])('returns truthful per-kind state when signature %i is rejected', async (rejectedIndex) => {
     const secret = generateSecretKey(); const pubkey = getPublicKey(secret);
     const signer = {
@@ -281,7 +419,7 @@ describe('signer and relay contracts', () => {
     };
     const Socket = vi.fn();
     vi.stubGlobal('nostr', signer); vi.stubGlobal('WebSocket', Socket);
-    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect());
+    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect(createExtensionSigner()));
 
     let outcome; await act(async () => { outcome = await result.current.applyTemplate(allKindsTemplate); });
 
@@ -302,7 +440,7 @@ describe('signer and relay contracts', () => {
     vi.stubGlobal('nostr', signer); vi.stubGlobal('WebSocket', RelayWebSocket);
     const { result } = renderHook(() => useNostr());
     expect(signer.signEvent).not.toHaveBeenCalled();
-    await act(() => result.current.connect());
+    await act(() => result.current.connect(createExtensionSigner()));
     let outcome;
     await act(async () => { outcome = await result.current.applyTemplate(template); });
     expect(outcome.status).toBe('complete'); expect(signer.signEvent).toHaveBeenCalledTimes(1);
@@ -313,7 +451,7 @@ describe('signer and relay contracts', () => {
     const secret = generateSecretKey(); const pubkey = getPublicKey(secret);
     const signer = { getPublicKey: vi.fn().mockResolvedValue(pubkey), signEvent: vi.fn((event) => finalizeEvent(event, secret)) };
     vi.stubGlobal('nostr', signer); vi.stubGlobal('WebSocket', RetryingSocket);
-    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect());
+    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect(createExtensionSigner()));
     let outcome; await act(async () => { outcome = await result.current.applyTemplate(template); });
     expect(outcome.status).toBe('failed'); expect(signer.signEvent).toHaveBeenCalledTimes(1);
     RetryingSocket.accept = true;
@@ -326,7 +464,7 @@ describe('signer and relay contracts', () => {
     const secret = generateSecretKey(); const pubkey = getPublicKey(secret);
     const signer = { getPublicKey: vi.fn().mockResolvedValue(pubkey), signEvent: vi.fn((event) => finalizeEvent(event, secret)) };
     vi.stubGlobal('nostr', signer); vi.stubGlobal('WebSocket', RejectingSocket);
-    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect());
+    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect(createExtensionSigner()));
     let outcome; await act(async () => { outcome = await result.current.applyTemplate(template); });
     expect(outcome.retry).toEqual(expect.any(Function));
 
@@ -348,7 +486,7 @@ describe('signer and relay contracts', () => {
     const secret = generateSecretKey(); const pubkey = getPublicKey(secret);
     const signer = { getPublicKey: vi.fn().mockResolvedValue(pubkey), signEvent: vi.fn((event) => finalizeEvent(event, secret)) };
     vi.stubGlobal('nostr', signer); vi.stubGlobal('WebSocket', NewApplySocket);
-    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect());
+    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect(createExtensionSigner()));
 
     let first; await act(async () => { first = await result.current.applyTemplate(template); });
     const staleRetry = first.retry;
@@ -370,7 +508,7 @@ describe('signer and relay contracts', () => {
     const signer = { getPublicKey: vi.fn().mockResolvedValue(pubkey), signEvent: vi.fn((event) => finalizeEvent(event, secret)) };
     vi.stubGlobal('nostr', signer); vi.stubGlobal('WebSocket', SplitSocket);
     const multiKind = { ...template, dmRelays: [{ url: 'wss://dm.example' }] };
-    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect());
+    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect(createExtensionSigner()));
     let outcome; await act(async () => { outcome = await result.current.applyTemplate(multiKind); });
     expect(outcome.status).toBe('partial'); expect(signer.signEvent).toHaveBeenCalledTimes(2); expect(RelayWebSocket.max).toBeLessThanOrEqual(4);
     SplitSocket.retrying = true;
@@ -393,7 +531,7 @@ describe('signer and relay contracts', () => {
     const secret = generateSecretKey(); const pubkey = getPublicKey(secret);
     const signer = { getPublicKey: vi.fn().mockResolvedValue(pubkey), signEvent: vi.fn((event) => finalizeEvent(event, secret)) };
     vi.stubGlobal('nostr', signer); vi.stubGlobal('WebSocket', MultiStepSocket);
-    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect());
+    const { result } = renderHook(() => useNostr()); await act(() => result.current.connect(createExtensionSigner()));
 
     let initial; await act(async () => { initial = await result.current.applyTemplate(allKindsTemplate); });
     const initialRetry = initial.retry;

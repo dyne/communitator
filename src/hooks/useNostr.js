@@ -1,5 +1,5 @@
 // @ts-check
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { verifyEvent } from 'nostr-tools';
 import { buildKind10002, buildKind10050, buildKind10063, canonicalizeEndpoint, canonicalizeTemplate, publicationDestinations } from '../utils/templates.js';
 
@@ -20,6 +20,7 @@ import { buildKind10002, buildKind10050, buildKind10063, canonicalizeEndpoint, c
 /** @typedef {RelayTransportOptions & { publishRelay?: RelayPublisher }} RelaySetOptions */
 /** @typedef {{ event: SignedNostrEvent | UnsignedNostrEvent, signer: SignerState, results: RelayResult[] }} MutableOperationEvent */
 /** @typedef {Omit<OperationResult, 'retry'>} OperationSummary */
+/** @typedef {{ adapter: SignerAdapter | null, controller: AbortController, identity: string | null }} SignerSession */
 
 const PUBKEY = /^[0-9a-f]{64}$/u;
 const RELAY_LIMIT = 32;
@@ -132,16 +133,16 @@ const signerMessage = 'The signer declined or failed to sign this event.';
 const signedState = Object.freeze({ status: 'signed' });
 /** @param {SignerStatus} status @param {string} [error] @returns {SignerState} */
 const signerState = (status, error) => Object.freeze({ status, ...(error ? { error } : {}) });
-/** @param {Promise<SignedNostrEvent>} signature @param {AbortSignal} signal @returns {Promise<SignedNostrEvent>} */
-const abortableSignature = (signature, signal) => new Promise((resolve, reject) => {
+/** @template T @param {Promise<T>} response @param {AbortSignal} signal @returns {Promise<T>} */
+const waitForSigner = (response, signal) => new Promise((resolve, reject) => {
   let settled = false;
-  /** @param {SignedNostrEvent} value */
+  /** @param {T} value */
   const finishResolve = (value) => { if (settled) return; settled = true; signal.removeEventListener('abort', abort); resolve(value); };
   /** @param {unknown} reason */
   const finishReject = (reason) => { if (settled) return; settled = true; signal.removeEventListener('abort', abort); reject(reason); };
-  const abort = () => finishReject(new Error('Signing cancelled.'));
+  const abort = () => finishReject(new Error('Signer request cancelled.'));
   if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true });
-  Promise.resolve(signature).then(finishResolve, finishReject);
+  Promise.resolve(response).then(finishResolve, finishReject);
 });
 /** @param {readonly MutableOperationEvent[]} events @returns {readonly OperationEventResult[]} */
 const freezeOperationEvents = (events) => Object.freeze(events.map(({ event, signer, results }) => Object.freeze({ event, signer, results: Object.freeze(results) })));
@@ -155,51 +156,137 @@ const summarize = (events) => {
 
 /** @returns {NostrSession} */
 export const useNostr = () => {
-  const [pubkey, setPubkey] = useState(/** @type {string|null} */ (null)); const [error, setError] = useState(/** @type {string|null} */ (null)); const [isConnecting, setIsConnecting] = useState(false);
-  const activeOperation = useRef(/** @type {AbortController|null} */ (null)); const sessionVersion = useRef(0); const operationVersion = useRef(0); const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; activeOperation.current?.abort(); }; }, []);
-  const connect = useCallback(async () => {
-    setIsConnecting(true); setError(null);
-    try { const adapter = /** @type {SignerAdapter | undefined} */ (window.nostr); if (!adapter || typeof adapter.getPublicKey !== 'function' || typeof adapter.signEvent !== 'function') throw new Error(); const identity = publicKey(await adapter.getPublicKey()); if (!identity || window.nostr !== adapter) throw new Error(); if (mounted.current) setPubkey(identity); return identity; }
-    catch { if (mounted.current) setError('Unable to connect the signer.'); throw new Error('Unable to connect the signer.'); }
-    finally { if (mounted.current) setIsConnecting(false); }
-  }, []);
+  const [pubkey, setPubkey] = useState(/** @type {string | null} */ (null));
+  const [error, setError] = useState(/** @type {string | null} */ (null));
+  const [isConnecting, setIsConnecting] = useState(false);
+  const sessionRef = useRef(/** @type {SignerSession | null} */ (null));
+  const activeOperation = useRef(/** @type {AbortController | null} */ (null));
+  const operationVersion = useRef(0);
+
   const cancelOperation = useCallback(() => { operationVersion.current += 1; activeOperation.current?.abort(); }, []);
-  const disconnect = useCallback(() => { sessionVersion.current += 1; cancelOperation(); setPubkey(null); setError(null); }, [cancelOperation]);
+  const endSession = useCallback(() => {
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    cancelOperation();
+    if (!session) return;
+    const adapter = session.adapter;
+    session.adapter = null;
+    session.controller.abort();
+    try { adapter?.close?.(); } catch { /* Cleanup must leave the session revoked. */ }
+  }, [cancelOperation]);
+  const disconnect = useCallback(() => {
+    endSession();
+    setPubkey(null);
+    setError(null);
+    setIsConnecting(false);
+  }, [endSession]);
+  useLayoutEffect(() => {
+    window.addEventListener('pagehide', disconnect);
+    return () => {
+      window.removeEventListener('pagehide', disconnect);
+      endSession();
+    };
+  }, [disconnect, endSession]);
+  const cancelConnection = useCallback(() => {
+    if (sessionRef.current?.identity === null) disconnect();
+  }, [disconnect]);
+
+  const connect = useCallback(/** @param {SignerAdapter | null} adapter */ async (adapter) => {
+    disconnect();
+    const message = 'Unable to connect the signer.';
+    if (!adapter) {
+      setError(message);
+      throw new Error(message);
+    }
+
+    const boundAdapter = {
+      getPublicKey: adapter.getPublicKey.bind(adapter),
+      signEvent: adapter.signEvent.bind(adapter),
+      isCurrent: adapter.isCurrent?.bind(adapter),
+      close: adapter.close?.bind(adapter),
+    };
+    const controller = new AbortController();
+    /** @type {SignerSession} */
+    const session = { adapter: boundAdapter, controller, identity: null };
+    sessionRef.current = session;
+    setIsConnecting(true);
+    try {
+      const identity = publicKey(await waitForSigner(boundAdapter.getPublicKey(controller.signal), controller.signal));
+      if (!identity || sessionRef.current !== session || boundAdapter.isCurrent?.() === false) throw new Error(message);
+      session.identity = identity;
+      setPubkey(identity);
+      setIsConnecting(false);
+      return identity;
+    } catch {
+      if (sessionRef.current === session) {
+        disconnect();
+        setError(message);
+      }
+      throw new Error(message);
+    }
+  }, [disconnect]);
+
   const applyTemplate = useCallback(/** @param {CanonicalTemplate} input @returns {Promise<OperationResult>} */ async (input) => {
-    const adapter = /** @type {SignerAdapter | undefined} */ (window.nostr); const identity = publicKey(pubkey); const version = sessionVersion.current;
-    if (!identity || !adapter || typeof adapter.signEvent !== 'function') throw new Error('Please connect your Nostr signer first.');
+    const session = sessionRef.current;
+    const identity = session?.identity;
+    if (!session || !identity || !session.adapter) throw new Error('Please connect your Nostr signer first.');
     const operation = operationVersion.current + 1; operationVersion.current = operation;
-    const controller = new AbortController(); activeOperation.current?.abort(); activeOperation.current = controller;
     const template = canonicalizeTemplate(input); const createdAt = Math.floor(Date.now() / 1000);
+    const controller = new AbortController(); activeOperation.current?.abort(); activeOperation.current = controller;
+    const revokeChangedSigner = () => {
+      disconnect();
+      setError('The signer changed. Connect again to continue.');
+    };
+    /** @param {AbortSignal} signal */
+    const isCurrent = (signal) => {
+      if (signal.aborted || sessionRef.current !== session || operationVersion.current !== operation) return false;
+      if (session.adapter?.isCurrent?.() !== false) return true;
+      revokeChangedSigner();
+      return false;
+    };
+    /** @param {AbortSignal} signal */
+    const confirmsIdentity = async (signal) => {
+      const adapter = session.adapter;
+      if (!adapter || !isCurrent(signal)) return false;
+      try {
+        const currentIdentity = await waitForSigner(adapter.getPublicKey(signal), signal);
+        if (!isCurrent(signal)) return false;
+        if (currentIdentity === identity) return true;
+      } catch {
+        if (!isCurrent(signal)) return false;
+      }
+      revokeChangedSigner();
+      return false;
+    };
     const unsigned = /** @type {UnsignedNostrEvent[]} */ ([[template.relays.length, buildKind10002], [template.blossomServers.length, buildKind10063], [template.dmRelays.length, buildKind10050]].filter(([count]) => count).map(([, build]) => build(template, createdAt)));
     /** @type {MutableOperationEvent[]} */
     const signing = unsigned.map((event) => ({ event, signer: signerState('not-requested'), results: [] }));
     for (let index = 0; index < unsigned.length; index += 1) {
       const event = unsigned[index];
-      if (controller.signal.aborted || window.nostr !== adapter || sessionVersion.current !== version || operationVersion.current !== operation) {
+      const adapter = session.adapter;
+      if (!adapter || !isCurrent(controller.signal)) {
         for (let remaining = index; remaining < signing.length; remaining += 1) signing[remaining] = { ...signing[remaining], signer: signerState('cancelled') };
         if (activeOperation.current === controller) activeOperation.current = null;
         return Object.freeze(summarize(signing));
       }
       try {
         const signingCopy = { ...event, tags: event.tags.map((tag) => [...tag]) };
-        const nextSigned = await abortableSignature(adapter.signEvent(signingCopy), controller.signal);
-        if (controller.signal.aborted || window.nostr !== adapter || sessionVersion.current !== version || operationVersion.current !== operation) {
+        const nextSigned = await waitForSigner(adapter.signEvent(signingCopy, controller.signal), controller.signal);
+        if (!isCurrent(controller.signal) || (nextSigned?.pubkey !== identity && !await confirmsIdentity(controller.signal))) {
           for (let remaining = index; remaining < signing.length; remaining += 1) signing[remaining] = { ...signing[remaining], signer: signerState('cancelled') };
           if (activeOperation.current === controller) activeOperation.current = null;
           return Object.freeze(summarize(signing));
         }
         signing[index] = { event: verifySignedEvent(event, nextSigned, identity), signer: signedState, results: [] };
       } catch {
-        const cancelled = controller.signal.aborted || window.nostr !== adapter || sessionVersion.current !== version || operationVersion.current !== operation;
+        const cancelled = !isCurrent(controller.signal);
         signing[index] = { ...signing[index], signer: signerState(cancelled ? 'cancelled' : 'rejected', cancelled ? undefined : signerMessage) };
         for (let remaining = index + 1; remaining < signing.length; remaining += 1) signing[remaining] = { ...signing[remaining], signer: signerState(cancelled ? 'cancelled' : 'not-requested') };
         if (activeOperation.current === controller) activeOperation.current = null;
         return Object.freeze(summarize(signing));
       }
     }
-    if (controller.signal.aborted || window.nostr !== adapter || sessionVersion.current !== version || operationVersion.current !== operation) {
+    if (!await confirmsIdentity(controller.signal) || !isCurrent(controller.signal)) {
       const cancelled = signing.map((entry) => ({ ...entry, signer: signerState('cancelled') }));
       if (activeOperation.current === controller) activeOperation.current = null;
       return Object.freeze(summarize(cancelled));
@@ -213,9 +300,10 @@ export const useNostr = () => {
       const summary = summarize(currentEvents);
       if (summary.status === 'complete' || summary.status === 'cancelled') return Object.freeze(summary);
       const retry = async () => {
-        if (window.nostr !== adapter || sessionVersion.current !== version || operationVersion.current !== operation || !Object.isFrozen(template) || !Object.isFrozen(destinations) || currentEvents.some(({ event }) => !Object.isFrozen(event))) throw new Error('Retry is no longer valid.');
+        if (!isCurrent(session.controller.signal) || !Object.isFrozen(template) || !Object.isFrozen(destinations) || currentEvents.some(({ event }) => !Object.isFrozen(event))) throw new Error('Retry is no longer valid.');
         const retryController = new AbortController(); activeOperation.current?.abort(); activeOperation.current = retryController;
         try {
+          if (!await confirmsIdentity(retryController.signal) || !isCurrent(retryController.signal)) retryController.abort();
           const publishRelay = createRelayQueue({ signal: retryController.signal });
           const retried = await Promise.all(currentEvents.map(async ({ event, signer, results }) => {
             if (!('id' in event)) throw new Error('Retry is no longer valid.');
@@ -232,7 +320,7 @@ export const useNostr = () => {
     };
     try { return makeResult(await publishEvents(controller.signal)); }
     finally { if (activeOperation.current === controller) activeOperation.current = null; }
-  }, [pubkey]);
-  return { pubkey, isConnected: Boolean(pubkey), error, isConnecting, connect, disconnect, cancelOperation, applyTemplate };
+  }, [disconnect]);
+  return { pubkey, isConnected: Boolean(pubkey), error, isConnecting, connect, disconnect, cancelConnection, cancelOperation, applyTemplate };
 };
 export default useNostr;

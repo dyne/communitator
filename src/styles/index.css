@@ -194,6 +194,9 @@ footer a:hover {
 .compact-action { display: inline-block; inline-size: auto; margin-block-start: 1rem; }
 .auth-section, .apply-controls { margin-block: 1rem; padding: 1.25rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--white); }
 .auth-section h3, .apply-controls h3 { margin-block-end: .75rem; }
+.auth-section h3 { margin-block-start: 0; }
+.auth-section { line-height: 1.4; }
+.auth-section > p { margin-block: 0 .75rem; }
 .warning-copy { color: var(--text-light); margin-block-end: 1rem; }
 .inline-status { margin-block: 1rem; color: var(--text-light); }
 .result-box { margin-block-start: 1.25rem; padding: 1.25rem; border: 1px solid var(--border); border-radius: var(--radius); }
@@ -600,14 +603,36 @@ footer a:hover {
 .nostr-connected {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  gap: .5rem;
   background: var(--success-light);
-  padding: 8px 16px;
-  border-radius: 20px;
-  font-size: 14px;
+  padding: .5rem;
+  border-radius: var(--radius);
+  font-size: 1rem;
+  line-height: 1.35;
   color: #2e7d32;
-  font-family: monospace;
 }
+
+.nostr-connected > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.signer-options { display: grid; gap: 1rem; justify-items: start; }
+.signer-options button, .nostr-connected button { max-inline-size: 100%; font-size: .875rem; }
+.signer-options .btn-nostr { color: #1e150f; }
+.local-signer-form { display: grid; justify-items: start; gap: .5rem; inline-size: min(100%, 34rem); }
+.local-signer-form label { font-weight: 600; }
+.local-signer-form p { margin: 0; }
+.local-signer-form input {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: .625rem .875rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--white);
+  color: var(--text);
+  font: inherit;
+}
+.local-signer-form input[aria-invalid="true"] { border-color: var(--danger); }
+.local-signer-form input:focus-visible, .nostr-connected > span:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
 
 .connection-status {
   margin: 16px 0;

@@ -68,7 +68,7 @@ const TemplateCreator = () => {
     <div className="landing-intro">
       <h2>Help your community get started on Nostr</h2>
       <p>Communitator lets you bundle your community’s recommended Nostr settings into one shareable link. Choose relays — the servers that carry posts — and optionally add servers for media uploads and private messages.</p>
-      <p>Start with a community preset below or create your own template, then share the link. Members can review the settings, connect their Nostr browser extension, and approve applying them to their account.</p>
+      <p>Start with a community preset below or create your own template, then share the link. Members can review the settings, connect a Nostr signer, and approve applying them to their account.</p>
       <p>You can create and share a template without connecting an account.</p>
     </div>
     <h2 id="creator-title">Create settings template</h2><p className="helper-text">Shared templates are untrusted recommendations. Review every endpoint before sharing.</p>

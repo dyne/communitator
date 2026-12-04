@@ -33,7 +33,7 @@ export type SignedNostrEvent = UnsignedNostrEvent & Readonly<{
   pubkey: string;
 }>;
 
-export type SignerAdapter = Readonly<{
+export type ExtensionSigner = Readonly<{
   getPublicKey: () => Promise<string>;
   signEvent: (event: {
     kind: number;
@@ -41,6 +41,13 @@ export type SignerAdapter = Readonly<{
     tags: string[][];
     content: string;
   }) => Promise<SignedNostrEvent>;
+}>;
+
+export type SignerAdapter = Readonly<{
+  getPublicKey: (signal: AbortSignal) => Promise<string>;
+  signEvent: (event: Parameters<ExtensionSigner['signEvent']>[0], signal: AbortSignal) => Promise<SignedNostrEvent>;
+  isCurrent?: () => boolean;
+  close?: () => void;
 }>;
 
 export type DestinationProvenance = Readonly<{
@@ -91,8 +98,9 @@ export type NostrSession = Readonly<{
   isConnected: boolean;
   error: string | null;
   isConnecting: boolean;
-  connect: () => Promise<string>;
+  connect: (adapter: SignerAdapter | null) => Promise<string>;
   disconnect: () => void;
+  cancelConnection: () => void;
   cancelOperation: () => void;
   applyTemplate: (template: CanonicalTemplate) => Promise<OperationResult>;
 }>;

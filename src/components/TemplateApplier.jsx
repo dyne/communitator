@@ -1,5 +1,5 @@
 // @ts-check
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import useNostr from '../hooks/useNostr';
 import useDecodedTemplate from '../hooks/useDecodedTemplate';
@@ -13,11 +13,12 @@ import TemplatePreview from './TemplatePreview';
 const TemplateApplier = () => {
   const { encoded } = useParams(); const nostr = useNostr(); const { template, error: decodeError } = useDecodedTemplate(encoded);
   const [applying, setApplying] = useState(false); const [error, setError] = useState(''); const [results, setResults] = useState(/** @type {OperationResult|null} */ (null)); const errorRef = useRef(/** @type {HTMLDivElement|null} */ (null)); const routeVersion = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     routeVersion.current += 1;
+    nostr.cancelConnection();
     nostr.cancelOperation();
     setApplying(false); setResults(null); setError('');
-  }, [encoded, nostr.cancelOperation]);
+  }, [encoded, nostr.cancelConnection, nostr.cancelOperation]);
   /** @param {string} message */
   const fail = (message) => { setError(message); requestAnimationFrame(() => errorRef.current?.focus()); };
   const apply = async () => { if (!template || !nostr.pubkey) return fail('Connect a signer before you apply this template.'); const currentRoute = routeVersion.current; setApplying(true); setError(''); try { const nextResults = await nostr.applyTemplate(template); if (routeVersion.current === currentRoute) setResults(nextResults); } catch { if (routeVersion.current === currentRoute) fail('Unable to apply this template. Review the signer and destinations, then try again.'); } finally { if (routeVersion.current === currentRoute) setApplying(false); } };
@@ -34,7 +35,11 @@ const TemplateApplier = () => {
       <p>Opening this link or connecting your signer does not change any settings. Review the proposed lists below before applying.</p>
     </section>
     <TemplatePreview template={template} />
-    {!results && <section className="auth-section" aria-labelledby="signer-title"><h3 id="signer-title">1. Connect your Nostr signer</h3><p>Connecting requests your public key only. Applying later requests signatures for kinds 10002, 10063, and 10050 when present.</p><NostrConnect connect={nostr.connect} disconnect={nostr.disconnect} pubkey={nostr.pubkey} error={nostr.error} /></section>}
+    <section className="auth-section" aria-labelledby="signer-title">
+      <h3 id="signer-title">1. Connect your Nostr signer</h3>
+      {!connected && <p>Connect to confirm your public key.</p>}
+      <NostrConnect connect={nostr.connect} disconnect={nostr.disconnect} pubkey={nostr.pubkey} error={nostr.error} isConnecting={nostr.isConnecting} />
+    </section>
     {connected && !results && <section className="apply-controls" aria-labelledby="apply-action-title">
       <h3 id="apply-action-title">2. Apply these settings to your Nostr identity</h3>
       <p>When you click the button below:</p>
