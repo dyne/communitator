@@ -4,9 +4,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BLAST_RELAYS, decodeTemplate, encodeTemplate } from '../src/utils/templates.js';
 
-const { applyTemplate, cancelOperation } = vi.hoisted(() => ({
+const { applyTemplate, cancelOperation, cancelConnection } = vi.hoisted(() => ({
   applyTemplate: vi.fn().mockResolvedValue({ status: 'complete', events: [] }),
   cancelOperation: vi.fn(),
+  cancelConnection: vi.fn(),
 }));
 
 vi.mock('../src/hooks/useNostr.js', () => ({
@@ -14,6 +15,7 @@ vi.mock('../src/hooks/useNostr.js', () => ({
     pubkey: 'a'.repeat(64),
     isConnected: true,
     disconnect: vi.fn(),
+    cancelConnection,
     cancelOperation,
     applyTemplate,
   }),

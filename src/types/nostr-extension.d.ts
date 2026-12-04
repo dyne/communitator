@@ -1,9 +1,9 @@
 export {};
 
 declare global {
-  var nostr: import('./operation-result').SignerAdapter | undefined;
+  var nostr: import('./operation-result').ExtensionSigner | undefined;
 
   interface Window {
-    nostr?: import('./operation-result').SignerAdapter;
+    nostr?: import('./operation-result').ExtensionSigner;
   }
 }
