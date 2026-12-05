@@ -29,7 +29,7 @@ describe('workflow supply-chain policy', () => {
     const workflow = fs.readFileSync('.github/workflows/app-quality.yml', 'utf8');
     expect(workflow).toMatch(/pull_request:/);
     expect(workflow).toMatch(/package-lock\.json/);
-    expect(workflow).toMatch(/npm audit --audit-level=high/);
+    expect(workflow).toMatch(/npm audit --include=dev --audit-level=info/);
     expect(workflow).toMatch(/src\/\*\*/);
     expect(workflow.match(/index\.html/g)).toHaveLength(2);
     expect(workflow.match(/SECURITY\.md/g)).toHaveLength(2);
