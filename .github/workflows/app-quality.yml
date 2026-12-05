@@ -70,6 +70,6 @@ jobs:
         run: npm run test:e2e
         timeout-minutes: 5
 
-      - name: Audit high and critical dependencies
-        run: npm audit --audit-level=high
+      - name: Audit the full application dependency tree
+        run: npm audit --include=dev --audit-level=info
         timeout-minutes: 3
