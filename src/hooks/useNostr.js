@@ -33,24 +33,20 @@ const CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F]/gu;
 const safeMessage = (value) => typeof value === 'string' ? value.replace(CONTROL_CHARS, ' ').slice(0, 240) : 'Relay rejected the event.';
 /** @param {unknown} value */
 const publicKey = (value) => typeof value === 'string' && PUBKEY.test(value) ? value : null;
-/** @param {UnsignedNostrEvent} unsigned @param {unknown} signed @param {string} pubkey */
-const sameUnsigned = (unsigned, signed, pubkey) => {
-  if (!signed || typeof signed !== 'object') return false;
-  const candidate = /** @type {Record<string, unknown>} */ (signed);
-  return candidate.pubkey === pubkey
-    && candidate.kind === unsigned.kind
-    && candidate.created_at === unsigned.created_at
-    && candidate.content === unsigned.content
-    && JSON.stringify(candidate.tags) === JSON.stringify(unsigned.tags);
-};
-
 /** Fail closed: a signer may only return the exact reviewed event for the connected identity. */
 /** @param {UnsignedNostrEvent} unsigned @param {unknown} signed @param {string} identity @returns {SignedNostrEvent} */
 export const verifySignedEvent = (unsigned, signed, identity) => {
-  if (!sameUnsigned(unsigned, signed, identity)) throw new Error('The signer returned an invalid event.');
-  const candidate = /** @type {import('nostr-tools').Event} */ (signed);
-  if (!verifyEvent(candidate)) throw new Error('The signer returned an invalid event.');
-  return Object.freeze({ ...candidate, tags: Object.freeze(candidate.tags.map((tag) => Object.freeze([...tag]))) });
+  if (!signed || typeof signed !== 'object') throw new Error('The signer returned an invalid event.');
+  const { id, sig, pubkey, kind, created_at, content, tags } = /** @type {Record<string, unknown>} */ (signed);
+  if (typeof id !== 'string' || typeof sig !== 'string' || pubkey !== identity
+    || kind !== unsigned.kind || created_at !== unsigned.created_at || content !== unsigned.content
+    || JSON.stringify(tags) !== JSON.stringify(unsigned.tags)) throw new Error('The signer returned an invalid event.');
+
+  const reviewedTags = unsigned.tags.map((tag) => [...tag]);
+  const event = { id, sig, pubkey, kind, created_at, content, tags: reviewedTags };
+  // Verify a fresh copy so neither side's cached verification flag crosses the trust boundary.
+  if (!verifyEvent({ ...event })) throw new Error('The signer returned an invalid event.');
+  return Object.freeze({ ...event, tags: Object.freeze(reviewedTags.map((tag) => Object.freeze(tag))) });
 };
 
 /** A bounded one-event-per-destination transport with a single terminal result. */

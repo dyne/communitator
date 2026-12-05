@@ -38,7 +38,7 @@ const TemplateApplier = () => {
     <section className="auth-section" aria-labelledby="signer-title">
       <h3 id="signer-title">1. Connect your Nostr signer</h3>
       {!connected && <p>Connect to confirm your public key.</p>}
-      <NostrConnect connect={nostr.connect} disconnect={nostr.disconnect} pubkey={nostr.pubkey} error={nostr.error} isConnecting={nostr.isConnecting} />
+      <NostrConnect connect={nostr.connect} disconnect={nostr.disconnect} pubkey={nostr.pubkey} error={nostr.error} isConnecting={nostr.isConnecting} template={template} />
     </section>
     {connected && !results && <section className="apply-controls" aria-labelledby="apply-action-title">
       <h3 id="apply-action-title">2. Apply these settings to your Nostr identity</h3>
@@ -51,7 +51,7 @@ const TemplateApplier = () => {
       <p>If you decline a signature, Communitator publishes nothing from this application attempt.</p>
       <button type="button" onClick={apply} className="btn-primary apply-button" disabled={applying}>{applying ? 'Publishing reviewed events…' : 'Apply template and publish reviewed events'}</button>
     </section>}
-    {(applying || nostr.isConnecting) && <p className="inline-status" role="status">{nostr.isConnecting ? 'Connecting signer…' : 'Signing and publishing…'}</p>}
+    {applying && <p className="inline-status" role="status">Signing and publishing…</p>}
     {applying && <button type="button" onClick={cancel} className="btn-secondary">Cancel application</button>}
     {error && <div ref={errorRef} tabIndex={-1} className="error-box" role="alert">{error}</div>}
     {results?.events && <PublishResults results={results} applying={applying} onRetry={retry} onReset={() => { setResults(null); setError(''); }} />}

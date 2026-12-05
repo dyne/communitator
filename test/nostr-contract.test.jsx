@@ -1,6 +1,6 @@
 // @ts-nocheck -- deterministic WebSocket double intentionally implements only this transport's surface.
 import { act, renderHook } from '@testing-library/react';
-import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools';
+import { finalizeEvent, generateSecretKey, getPublicKey, verifiedSymbol } from 'nostr-tools';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import useNostr, { createRelayQueue, publishRelayEvent, publishRelaySet, verifySignedEvent } from '../src/hooks/useNostr.js';
@@ -42,6 +42,15 @@ describe('signer and relay contracts', () => {
     const unsigned = { kind: 10002, created_at: 1, tags: [['r', 'wss://relay.example/']], content: '' };
     expect(() => verifySignedEvent(unsigned, { ...unsigned, pubkey: 'a'.repeat(64), id: 'bad', sig: 'bad' }, 'a'.repeat(64))).toThrow(/invalid event/i);
     expect(() => verifySignedEvent(unsigned, { ...unsigned, pubkey: 'a'.repeat(64), id: 'bad', sig: 'bad', content: 'altered' }, 'a'.repeat(64))).toThrow(/invalid event/i);
+  });
+
+  it('rechecks a returned signature even when its event carries a cached verification flag', () => {
+    const unsigned = { kind: 10002, created_at: 1, tags: [['r', 'wss://relay.example/']], content: '' };
+    const signed = finalizeEvent({ ...unsigned }, generateSecretKey());
+    const changed = { ...signed, sig: '0'.repeat(128) };
+
+    expect(changed[verifiedSymbol]).toBe(true);
+    expect(() => verifySignedEvent(unsigned, changed, signed.pubkey)).toThrow(/invalid event/i);
   });
 
   it('accepts only a positive matching OK and records relay denial safely', async () => {

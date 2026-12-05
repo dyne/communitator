@@ -203,6 +203,10 @@ footer a:hover {
 .event-result { margin-block: .75rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .event-result.accepted { border-color: var(--success); }
 .event-result.rejected { border-color: var(--danger); }
+.relay-outcomes summary { cursor: pointer; font-weight: 600; }
+.relay-outcomes summary:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.relay-outcomes ul { margin-block: .5rem 0; padding-inline-start: 1.25rem; }
+.relay-outcomes li { overflow-wrap: anywhere; }
 .share-hint { margin-block-start: .5rem; }
 .btn-primary, .btn-secondary, .btn-danger, .btn-nostr { min-block-size: 48px; }
 @media (pointer: coarse) { button, .btn-primary, .btn-secondary, .btn-danger, .btn-nostr { min-block-size: 48px; } }
@@ -618,10 +622,12 @@ footer a:hover {
 .signer-options { display: grid; gap: 1rem; justify-items: start; }
 .signer-options button, .nostr-connected button { max-inline-size: 100%; font-size: .875rem; }
 .signer-options .btn-nostr { color: #1e150f; }
-.local-signer-form { display: grid; justify-items: start; gap: .5rem; inline-size: min(100%, 34rem); }
-.local-signer-form label { font-weight: 600; }
-.local-signer-form p { margin: 0; }
-.local-signer-form input {
+.local-signer-form, .remote-signer-panel { display: grid; justify-items: start; gap: .5rem; inline-size: min(100%, 34rem); min-inline-size: 0; }
+.local-signer-form label, .remote-signer-panel label { font-weight: 600; }
+.local-signer-form p, .remote-signer-panel p { margin: 0; }
+.remote-signer-panel p { overflow-wrap: anywhere; }
+.remote-signer-panel a { display: inline-flex; align-items: center; max-inline-size: 100%; }
+.local-signer-form input, .remote-signer-panel input, .pairing-link {
   inline-size: 100%;
   min-inline-size: 0;
   padding: .625rem .875rem;
@@ -631,8 +637,10 @@ footer a:hover {
   color: var(--text);
   font: inherit;
 }
-.local-signer-form input[aria-invalid="true"] { border-color: var(--danger); }
-.local-signer-form input:focus-visible, .nostr-connected > span:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.pairing-qr { inline-size: min(100%, 16rem); block-size: auto; image-rendering: pixelated; }
+.pairing-link { field-sizing: content; resize: vertical; font: .75rem/1.4 monospace; overflow-wrap: anywhere; }
+.local-signer-form input[aria-invalid="true"], .remote-signer-panel input[aria-invalid="true"] { border-color: var(--danger); }
+.local-signer-form input:focus-visible, .remote-signer-panel input:focus-visible, .pairing-link:focus-visible, .nostr-connected > span:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
 
 .connection-status {
   margin: 16px 0;
