@@ -62,14 +62,10 @@ async function publicationFixture(page, options) {
   return { ...fixture, published, signRequests: () => fixture.requests.filter(({ method }) => method === 'sign_event') };
 }
 
-async function openRemote(page) {
+async function pairBunker(page) {
   await page.goto(fixturePath);
   await expect(applyAction(page)).toHaveCount(0);
-  await page.getByRole('button', { name: 'Connect with remote signer' }).press('Enter');
-}
-
-async function pairBunker(page) {
-  await openRemote(page);
+  await page.getByRole('button', { name: 'Paste bunker invite' }).press('Enter');
   const invite = page.getByLabel('Bunker invite link');
   await invite.fill(bunkerInvite());
   await invite.press('Enter');
@@ -87,7 +83,8 @@ test('publishes the three reviewed kinds after Apply with one bootstrap relay un
       return true;
     },
   });
-  await openRemote(page);
+  await page.goto(fixturePath);
+  await expect(applyAction(page)).toHaveCount(0);
   expect(fixture.sockets).toHaveLength(0);
   const destinations = await page.getByRole('region', { name: 'Publication destinations' }).locator('code').allTextContents();
   const reviewedDestinations = [...new Set(destinations)].sort();
@@ -95,7 +92,7 @@ test('publishes the three reviewed kinds after Apply with one bootstrap relay un
   expect(reviewedDestinations).not.toContain(bootstrap[0]);
   expect(reviewedDestinations).not.toContain(bootstrap[1]);
 
-  await page.getByRole('button', { name: 'Generate pairing link' }).press('Enter');
+  await page.getByRole('button', { name: 'Connect with remote signer' }).click();
   const uri = new URL(await page.getByLabel('Remote signer pairing link').inputValue());
   expect(uri.searchParams.get('perms')).toBe('sign_event:10002,sign_event:10063,sign_event:10050');
   await expect.poll(() => fixture.sockets.filter((entry) => entry.filter?.['#p'].includes(uri.hostname)).length).toBe(2);

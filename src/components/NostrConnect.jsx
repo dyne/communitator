@@ -42,7 +42,7 @@ const PairingQRCode = ({ uri }) => {
 const NostrConnect = ({ connect, disconnect, pubkey, error, isConnecting, template }) => {
   const [copyStatus, setCopyStatus] = useState('');
   const [invalidKey, setInvalidKey] = useState(false);
-  const [remoteOpen, setRemoteOpen] = useState(false);
+  const [bunkerOpen, setBunkerOpen] = useState(false);
   const [invalidInvite, setInvalidInvite] = useState(false);
   const [pairingURI, setPairingURI] = useState('');
   const [pairingCopyStatus, setPairingCopyStatus] = useState('');
@@ -54,14 +54,13 @@ const NostrConnect = ({ connect, disconnect, pubkey, error, isConnecting, templa
   const extensionButton = useRef(/** @type {HTMLButtonElement | null} */ (null));
   const fingerprint = useRef(/** @type {HTMLSpanElement | null} */ (null));
   const remoteButton = useRef(/** @type {HTMLButtonElement | null} */ (null));
-  const generateButton = useRef(/** @type {HTMLButtonElement | null} */ (null));
+  const bunkerButton = useRef(/** @type {HTMLButtonElement | null} */ (null));
   const inviteInput = useRef(/** @type {HTMLInputElement | null} */ (null));
   const pairingInput = useRef(/** @type {HTMLTextAreaElement | null} */ (null));
   const cancelButton = useRef(/** @type {HTMLButtonElement | null} */ (null));
   const authAction = useRef(/** @type {HTMLAnchorElement | null} */ (null));
   const method = useRef(/** @type {'extension' | 'local' | 'client' | 'bunker'} */ ('extension'));
   const moveFocus = useRef(false);
-  const focusRemoteOptions = useRef(false);
   const remoteAttempt = useRef(0);
 
   useLayoutEffect(() => {
@@ -75,16 +74,9 @@ const NostrConnect = ({ connect, disconnect, pubkey, error, isConnecting, templa
     if (pubkey) { fingerprint.current?.focus(); return; }
     if (method.current === 'local') keyInput.current?.focus();
     else if (method.current === 'extension') extensionButton.current?.focus();
-    else if (!remoteOpen) remoteButton.current?.focus();
-    else if (method.current === 'bunker') inviteInput.current?.focus();
-    else generateButton.current?.focus();
-  }, [pubkey, isConnecting, remoteOpen, error]);
-
-  useLayoutEffect(() => {
-    if (!focusRemoteOptions.current) return;
-    focusRemoteOptions.current = false;
-    (remoteOpen ? generateButton : remoteButton).current?.focus();
-  }, [remoteOpen]);
+    else if (method.current === 'bunker') (bunkerOpen ? inviteInput : bunkerButton).current?.focus();
+    else remoteButton.current?.focus();
+  }, [pubkey, isConnecting, bunkerOpen, error]);
 
   useLayoutEffect(() => {
     if (challenge) authAction.current?.focus();
@@ -132,15 +124,17 @@ const NostrConnect = ({ connect, disconnect, pubkey, error, isConnecting, templa
     }
     void connectSigner(signer, 'local');
   };
-  const toggleRemote = () => {
+  const toggleBunker = () => {
     if (keyInput.current) keyInput.current.value = '';
     disconnect();
     setInvalidInvite(false);
-    focusRemoteOptions.current = true;
-    setRemoteOpen(!remoteOpen);
+    method.current = 'bunker';
+    moveFocus.current = true;
+    setBunkerOpen(!bunkerOpen);
   };
   /** @param {string} [invite] */
   const connectRemote = (invite) => {
+    if (keyInput.current) keyInput.current.value = '';
     const attempt = ++remoteAttempt.current;
     const selectedMethod = invite === undefined ? 'client' : 'bunker';
     let remote;
@@ -173,7 +167,7 @@ const NostrConnect = ({ connect, disconnect, pubkey, error, isConnecting, templa
     setPairingURI('');
     setChallenge(null);
     remoteAttempt.current += 1;
-    if (pubkey) setRemoteOpen(false);
+    if (pubkey) setBunkerOpen(false);
     moveFocus.current = true;
     disconnect();
   };
@@ -203,8 +197,8 @@ const NostrConnect = ({ connect, disconnect, pubkey, error, isConnecting, templa
     <button type="button" onClick={disconnectSigner} className="btn-secondary">Disconnect</button>
     <p className="sr-only" role="status" aria-live="polite">{copyStatus}</p>
   </div>{approval}</>;
-  if (remoteOpen) return <div className="signer-options">
-    {isConnecting ? <div className="remote-signer-panel">
+  if (isConnecting && (method.current === 'client' || method.current === 'bunker')) return <div className="signer-options">
+    <div className="remote-signer-panel">
       {pairingURI ? <>
         <p id={`${pairingId}-help`} role="status">Waiting for your remote signer. Scan the QR code or copy the link into your signer to approve pairing.</p>
         <PairingQRCode uri={pairingURI} />
@@ -215,20 +209,20 @@ const NostrConnect = ({ connect, disconnect, pubkey, error, isConnecting, templa
       </> : <p role="status">Waiting for your remote signer to approve the bunker connection.</p>}
       {approval}
       <button type="button" ref={cancelButton} onClick={disconnectSigner} className="btn-secondary">Cancel connection</button>
-    </div> : <>
-      {error && !invalidInvite && <p className="field-error" role="status">{error}</p>}
-      <button type="button" ref={generateButton} onClick={() => connectRemote()} className="btn-nostr">Generate pairing link</button>
-      <form className="remote-signer-panel" onSubmit={connectBunker} autoComplete="off">
-        <label htmlFor={inviteId}>Bunker invite link</label>
-        <p id={`${inviteId}-help`}>Paste the bunker link from your remote signer.</p>
-        <input id={inviteId} ref={inviteInput} type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={16384}
-          aria-invalid={invalidInvite || undefined} aria-describedby={`${inviteId}-help${invalidInvite ? ` ${inviteId}-error` : ''}`}
-          onInput={() => setInvalidInvite(false)} />
-        {invalidInvite && <p id={`${inviteId}-error`} className="field-error" role="alert">Enter a bunker link with at least one secure relay address.</p>}
-        <button type="submit" className="btn-nostr">Connect with bunker invite</button>
-      </form>
-      <button type="button" onClick={toggleRemote} className="btn-secondary">Other signing methods</button>
-    </>}
+    </div>
+  </div>;
+  if (bunkerOpen) return <div className="signer-options">
+    {error && !invalidInvite && <p className="field-error" role="status">{error}</p>}
+    <form className="remote-signer-panel" onSubmit={connectBunker} autoComplete="off">
+      <label htmlFor={inviteId}>Bunker invite link</label>
+      <p id={`${inviteId}-help`}>Paste the bunker link from your remote signer.</p>
+      <input id={inviteId} ref={inviteInput} type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={16384}
+        aria-invalid={invalidInvite || undefined} aria-describedby={`${inviteId}-help${invalidInvite ? ` ${inviteId}-error` : ''}`}
+        onInput={() => setInvalidInvite(false)} />
+      {invalidInvite && <p id={`${inviteId}-error`} className="field-error" role="alert">Enter a bunker link with at least one secure relay address.</p>}
+      <button type="submit" className="btn-nostr">Connect with bunker invite</button>
+    </form>
+    <button type="button" onClick={toggleBunker} className="btn-secondary">Other signing methods</button>
   </div>;
   return <div className="signer-options">
     <button type="button" ref={extensionButton} onClick={connectExtension} disabled={isConnecting} className="btn-nostr">Connect with extension</button>
@@ -241,7 +235,8 @@ const NostrConnect = ({ connect, disconnect, pubkey, error, isConnecting, templa
       {invalidKey && <p id={`${keyId}-error`} className="field-error" role="alert">Enter a valid nsec private key.</p>}
       <button type="submit" className="btn-nostr" disabled={isConnecting}>Connect with local key</button>
     </form>
-    <button type="button" ref={remoteButton} onClick={toggleRemote} disabled={isConnecting} className="btn-nostr">Connect with remote signer</button>
+    <button type="button" ref={remoteButton} onClick={() => connectRemote()} disabled={isConnecting} className="btn-nostr">Connect with remote signer</button>
+    <button type="button" ref={bunkerButton} onClick={toggleBunker} disabled={isConnecting} className="btn-secondary">Paste bunker invite</button>
     {isConnecting && <><p className="inline-status" role="status">Connecting signer…</p><button type="button" onClick={disconnectSigner} className="btn-secondary">Cancel connection</button></>}
     {error && !invalidKey && <p className="inline-status" role="status">{error}</p>}
   </div>;

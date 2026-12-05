@@ -17,7 +17,6 @@ const template = {
 const fixturePath = `/#/apply/${encodeTemplate(template)}`;
 const signerSection = (page) => page.getByRole('region', { name: '1. Connect your Nostr signer' });
 const remoteButton = (page) => page.getByRole('button', { name: 'Connect with remote signer' });
-const generateButton = (page) => page.getByRole('button', { name: 'Generate pairing link' });
 const pairingLink = (page) => page.getByLabel('Remote signer pairing link');
 const pairingQR = (page) => page.getByRole('img', { name: 'Remote signer pairing QR code' });
 const bunkerField = (page) => page.getByLabel('Bunker invite link');
@@ -27,14 +26,14 @@ const connected = (page) => page.getByText('Connected signer:', { exact: false }
 const applyAction = (page) => page.getByRole('button', { name: 'Apply template and publish reviewed events' });
 const connectionError = (page) => page.getByText('Unable to connect the signer.');
 
-async function openRemote(page) {
+async function openBunker(page) {
   await page.goto(fixturePath);
-  await remoteButton(page).press('Enter');
-  await expect(generateButton(page)).toBeFocused();
+  await page.getByRole('button', { name: 'Paste bunker invite' }).press('Enter');
+  await expect(bunkerField(page)).toBeFocused();
 }
 
 async function startClient(page, fixture) {
-  await generateButton(page).press('Enter');
+  await remoteButton(page).press('Enter');
   await expect(pairingLink(page)).toBeFocused();
   const uri = new URL(await pairingLink(page).inputValue());
   await expect.poll(() => fixture.sockets.filter((entry) => entry.filter?.['#p'].includes(uri.hostname)).length).toBe(3);
@@ -48,7 +47,7 @@ async function submitBunker(page, uri = bunkerInvite()) {
 
 const allClosed = (fixture) => fixture.sockets.length > 0 && fixture.sockets.every(({ closed }) => closed);
 
-test('requires explicit remote pairing and accepts only a verified secret on the exact bootstrap relays', async ({ page }) => {
+test('starts QR pairing in one action and accepts only a verified secret on the exact bootstrap relays', async ({ page }) => {
   const consoleMessages = [];
   page.on('console', (message) => consoleMessages.push(message.text()));
   page.on('pageerror', (error) => consoleMessages.push(error.message));
@@ -66,9 +65,10 @@ test('requires explicit remote pairing and accepts only a verified secret on the
       readText: async () => clipboard,
     } });
   });
-  await openRemote(page);
+  await page.goto(fixturePath);
   expect(fixture.sockets).toHaveLength(0);
   await expect(applyAction(page)).toHaveCount(0);
+  await expect(pairingQR(page)).toHaveCount(0);
   const uri = await startClient(page, fixture);
   expect(uri.protocol).toBe('nostrconnect:');
   expect(uri.hostname).toMatch(/^[0-9a-f]{64}$/);
@@ -139,7 +139,9 @@ test('uses the invite relays and follows a secure signer-directed relay switch b
     reply(JSON.stringify([switchedRelay]));
     return true;
   } });
-  await openRemote(page);
+  await openBunker(page);
+  expect(fixture.sockets).toHaveLength(0);
+  await expect(pairingQR(page)).toHaveCount(0);
   await submitBunker(page, bunkerInvite([fixtureBunkerRelay, alternateRelay], secret));
   await expect(connected(page)).toContainText(signerPubkey);
   expect(fixture.sockets.map(({ url }) => url).sort()).toEqual([fixtureBunkerRelay, alternateRelay, switchedRelay].sort());
@@ -161,7 +163,7 @@ test('rejects discovery, unsafe invites and mixed unsafe relay switches without 
   } });
   const requests = [];
   page.on('request', (request) => requests.push(request.url()));
-  await openRemote(page);
+  await openBunker(page);
 
   for (const invite of ['person@discovery.fixture.example', bunkerInvite([]), bunkerInvite(['ws://insecure.fixture.example']), bunkerInvite(['wss://user:password@credentials.fixture.example'])]) {
     await submitBunker(page, invite);
@@ -187,7 +189,7 @@ test('opens a validated authentication challenge only after keyboard activation'
     return true;
   } });
   await context.route('https://approval.fixture.example/**', (route) => route.fulfill({ contentType: 'text/plain', body: 'Fixture approval' }));
-  await openRemote(page);
+  await openBunker(page);
   await submitBunker(page);
   const authorize = approvalLink(page);
   await expect(authorize).toBeFocused();
@@ -214,7 +216,7 @@ test('fails closed on an invalid auth challenge and bounds the wait for a valid 
     return true;
   } });
   await page.clock.install();
-  await openRemote(page);
+  await openBunker(page);
   await submitBunker(page);
   await expect(connectionError(page)).toBeVisible();
   await expect(approvalLink(page)).toHaveCount(0);
@@ -238,13 +240,13 @@ test('cancels the old pairing, times out an unanswered retry and discards late r
     } });
   });
   await page.clock.install();
-  await openRemote(page);
+  await page.goto(fixturePath);
   const first = await startClient(page, fixture);
   await page.getByRole('button', { name: 'Copy pairing link' }).press('Enter');
   await expect(pairingLink(page)).toBeFocused();
   expect(await pairingLink(page).evaluate((field) => field.selectionStart === 0 && field.selectionEnd === field.value.length)).toBe(true);
   await cancelButton(page).press('Enter');
-  await expect(generateButton(page)).toBeFocused();
+  await expect(remoteButton(page)).toBeFocused();
   await expect(pairingQR(page)).toHaveCount(0);
   await expect.poll(() => allClosed(fixture)).toBe(true);
   expect(fixture.sockets.every(({ unsubscribed }) => unsubscribed)).toBe(true);
@@ -254,7 +256,7 @@ test('cancels the old pairing, times out an unanswered retry and discards late r
   fixture.pair(retry, { result: first.searchParams.get('secret') });
   await page.clock.fastForward(121_000);
   await expect(connectionError(page)).toBeVisible();
-  await expect(generateButton(page)).toBeFocused();
+  await expect(remoteButton(page)).toBeFocused();
   await expect.poll(() => allClosed(fixture)).toBe(true);
   await expect(pairingLink(page)).toHaveCount(0);
   await expect(pairingQR(page)).toHaveCount(0);
@@ -273,7 +275,7 @@ test('cancels pending approval when the template route changes', async ({ page }
     reply('auth_url', { error: 'https://approval.fixture.example/' });
     return true;
   } });
-  await openRemote(page);
+  await openBunker(page);
   await submitBunker(page);
   await expect(approvalLink(page)).toBeVisible();
   const second = encodeTemplate({ ...template, name: 'Another reviewed template' });
@@ -293,7 +295,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await page.clock.install();
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme: 'light' });
-      await openRemote(page);
+      await page.goto(fixturePath);
       if (scale === 200) await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
       const section = signerSection(page);
       const hasVisibleFocus = (target) => target.evaluate((element) => element.matches(':focus-visible') && getComputedStyle(element).outlineStyle === 'solid');
@@ -315,7 +317,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await expect(cancelButton(page)).toBeFocused();
       await page.clock.fastForward(121_000);
       await expect(connectionError(page)).toBeVisible();
-      await capture('error', generateButton(page));
+      await capture('error', remoteButton(page));
 
       const uri = await startClient(page, fixture);
       fixture.pair(uri);
