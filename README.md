@@ -54,9 +54,18 @@ When new users join Nostr, one of the biggest friction points is choosing and co
 
 ### Setup
 
-Clone the repository.
+Clone the repository and open its application directory (the directory containing
+`.nvmrc` and `package.json`). With [nvm](https://github.com/nvm-sh/nvm) installed,
+select the supported runtime before installing dependencies:
 
 ```bash
+# Install and select the Node version recorded in .nvmrc
+nvm install
+nvm use
+
+# Confirm Node 24.19.0 or later within major 24, and npm 11
+node --version
+npm --version
 
 # Install the exact locked dependency graph
 npm ci
@@ -68,6 +77,12 @@ npm run dev
 npm run build
 
 ```
+
+With another version manager, install and select the Node version in `.nvmrc`
+and ensure npm 11 is active before running `npm ci`. The supported ranges are
+Node `>=24.19.0 <25` and npm `>=11 <12`; Node 26 and npm 12 are outside those
+ranges. Keep npm on major 11 even if npm advertises an upgrade to npm 12.
+Funding notices and npm upgrade notices are informational.
 
 The development server starts at `http://localhost:3000`. If a browser
 extension requires a secure local context, opt in to HTTPS with certificates
